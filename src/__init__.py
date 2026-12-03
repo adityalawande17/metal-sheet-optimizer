@@ -1,0 +1,1 @@
+"""Rectangular sheet-metal planning."""

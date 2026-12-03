@@ -1,0 +1,10 @@
+{
+  "stock_id": "DEMO-1000",
+  "grade": "Demo steel",
+  "thickness_mm": 1.0,
+  "width_mm": 1000,
+  "height_mm": 1000,
+  "available_sheets": 2,
+  "edge_margin_mm": 10,
+  "part_gap_mm": 10
+}
