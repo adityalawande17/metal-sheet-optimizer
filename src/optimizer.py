@@ -9,6 +9,12 @@ from .packing import Layout, Placement, pack_rows
 from .validation import Validation, validate
 
 
+ROW_BY_ROW = "Row-by-row"
+SHORT_SIDE_FIT = "MaxRects short-side fit"
+AREA_FIT = "MaxRects area fit"
+STRATEGIES = (ROW_BY_ROW, SHORT_SIDE_FIT, AREA_FIT)
+
+
 @dataclass(frozen=True)
 class Rectangle:
     left: int
@@ -144,26 +150,43 @@ def _pack(parts: list[Part], stock: Stock, by_area: bool, deadline: float) -> tu
     return layout, False
 
 
+def _run_strategy(parts: list[Part], stock: Stock, strategy: str,
+                  deadline: float) -> tuple[Candidate, bool]:
+    started = monotonic()
+    if strategy == ROW_BY_ROW:
+        layout = pack_rows(parts, stock)
+        timed_out = False
+    else:
+        layout, timed_out = _pack(parts, stock, strategy == AREA_FIT, deadline)
+    checked = validate(parts, stock, layout.placements)
+    return Candidate(strategy, layout, checked, monotonic() - started), timed_out
+
+
+def run_strategy(parts: list[Part], stock: Stock, strategy: str,
+                 time_limit: float = 2.0) -> tuple[Candidate, bool]:
+    """Run one strategy independently, with a search deadline for MaxRects."""
+    if strategy not in STRATEGIES:
+        raise ValueError(f"Unknown packing strategy: {strategy}")
+    if not isfinite(time_limit) or time_limit < 0:
+        raise ValueError("time limit must be a finite nonnegative number")
+    return _run_strategy(parts, stock, strategy, monotonic() + time_limit)
+
+
 def compare_layouts(parts: list[Part], stock: Stock, time_limit: float = 2.0) -> Comparison:
     """Budget the MaxRects search and retain a checked baseline as fallback."""
     if not isfinite(time_limit) or time_limit < 0:
         raise ValueError("time limit must be a finite nonnegative number")
 
-    started = monotonic()
-    layout = pack_rows(parts, stock)
-    checked = validate(parts, stock, layout.placements)
-    baseline = Candidate("Row-by-row", layout, checked, monotonic() - started)
+    baseline, _ = _run_strategy(parts, stock, ROW_BY_ROW, 0)
     attempts = []
     deadline = monotonic() + time_limit
     timed_out = False
-    for name, by_area in (("MaxRects short-side fit", False), ("MaxRects area fit", True)):
+    for strategy in STRATEGIES[1:]:
         if monotonic() >= deadline:
             timed_out = True
             break
-        started = monotonic()
-        layout, timed_out = _pack(parts, stock, by_area, deadline)
-        checked = validate(parts, stock, layout.placements)
-        attempts.append(Candidate(name, layout, checked, monotonic() - started))
+        candidate, timed_out = _run_strategy(parts, stock, strategy, deadline)
+        attempts.append(candidate)
         if timed_out:
             break
 
