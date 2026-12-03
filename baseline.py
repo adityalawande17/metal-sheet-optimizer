@@ -1,4 +1,4 @@
-"""Run the Phase 1 row-by-row baseline from the command line."""
+"""Plan rectangular blanks with a row-by-row baseline or MaxRects."""
 
 import argparse
 import csv
@@ -9,6 +9,7 @@ from typing import TextIO
 
 from src.jobs import load_parts, load_stock
 from src.metrics import utilization_percent
+from src.optimizer import compare_layouts
 from src.packing import Placement, pack_rows
 from src.placement_csv import FIELDS, read_placements
 from src.validation import validate
@@ -34,7 +35,11 @@ def main() -> int:
     parser.add_argument("--stock", required=True, type=Path, help="stock profile JSON")
     parser.add_argument("--sheets", type=int, help="override available sheet count")
     parser.add_argument("--output", type=Path, help="also save placed copies as a CSV")
-    parser.add_argument("--check-layout", type=Path, help="validate a saved placement CSV")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-layout", type=Path, help="validate a saved placement CSV")
+    mode.add_argument("--optimize", action="store_true", help="compare MaxRects with the baseline")
+    parser.add_argument("--time-limit", type=float, default=2.0,
+                        help="MaxRects search budget in seconds (default: 2)")
     args = parser.parse_args()
     try:
         parts = load_parts(args.parts)
@@ -44,13 +49,18 @@ def main() -> int:
                 parser.error("--sheets must be nonnegative")
             stock = replace(stock, available_sheets=args.sheets)
         reasons = {}
+        comparison = None
         if args.check_layout:
             placements = read_placements(args.check_layout, parts)
+        elif args.optimize:
+            comparison = compare_layouts(parts, stock, args.time_limit)
+            placements = comparison.best.layout.placements
+            reasons = dict(comparison.best.layout.unplaced)
         else:
             layout = pack_rows(parts, stock)
             placements = layout.placements
             reasons = dict(layout.unplaced)
-        checked = validate(parts, stock, placements)
+        checked = comparison.best.validation if comparison else validate(parts, stock, placements)
         if checked.errors:
             for error in checked.errors:
                 print(error, file=sys.stderr)
@@ -71,6 +81,22 @@ def main() -> int:
     print(f"{status} | {len(placements)}/{len(parts)} placed | "
           f"{used}/{stock.available_sheets} sheets used")
     utilization = utilization_percent(parts, stock, placements, checked)
+    if comparison:
+        baseline = comparison.baseline
+        baseline_utilization = utilization_percent(parts, stock, baseline.layout.placements,
+                                                   baseline.validation)
+        if baseline_utilization is not None:
+            print(f"Row-by-row baseline: {baseline.sheets_used} sheets | "
+                  f"{baseline_utilization:.2f}% utilization")
+        else:
+            status_label = "invalid" if baseline.validation.errors else "incomplete"
+            print(f"Row-by-row baseline: {status_label} | "
+                  f"{len(baseline.layout.placements)}/{len(parts)} placed")
+        print(f"Selected strategy: {comparison.best.name}")
+        if comparison.timed_out:
+            print("MaxRects search time limit reached; showing the best checked layout found.")
+        if utilization is not None and baseline_utilization is not None:
+            print(f"Sheets saved: {baseline.sheets_used - used}")
     if utilization is not None:
         print(f"Validated utilization: {utilization:.2f}%")
     write_placements(sys.stdout, placements)

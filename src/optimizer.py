@@ -1,0 +1,170 @@
+"""Find and compare rectangular layouts using two MaxRects strategies."""
+
+from dataclasses import dataclass
+from math import isfinite
+from time import monotonic
+
+from .jobs import Part, Stock
+from .packing import Layout, Placement, pack_rows
+from .validation import Validation, validate
+
+
+@dataclass(frozen=True)
+class Rectangle:
+    left: int
+    bottom: int
+    right: int
+    top: int
+
+    def contains(self, other: "Rectangle") -> bool:
+        return (self.left <= other.left and self.bottom <= other.bottom
+                and self.right >= other.right and self.top >= other.top)
+
+    def subtract(self, used: "Rectangle") -> list["Rectangle"]:
+        if (used.right <= self.left or used.left >= self.right
+                or used.top <= self.bottom or used.bottom >= self.top):
+            return [self]
+        strips = [
+            Rectangle(self.left, self.bottom, used.left, self.top),
+            Rectangle(used.right, self.bottom, self.right, self.top),
+            Rectangle(self.left, self.bottom, self.right, used.bottom),
+            Rectangle(self.left, used.top, self.right, self.top),
+        ]
+        return [r for r in strips if r.left < r.right and r.bottom < r.top]
+
+
+@dataclass(frozen=True)
+class Candidate:
+    name: str
+    layout: Layout
+    validation: Validation
+
+    @property
+    def sheets_used(self) -> int:
+        return len({placement.sheet for placement in self.layout.placements})
+
+
+@dataclass(frozen=True)
+class Comparison:
+    baseline: Candidate
+    best: Candidate
+    attempts: tuple[Candidate, ...]
+    timed_out: bool
+
+
+class SearchTimeout(Exception):
+    pass
+
+
+def _check_deadline(deadline: float) -> None:
+    if monotonic() >= deadline:
+        raise SearchTimeout
+
+
+def _best_position(sheets: list[list[Rectangle]], orientations: list[tuple[int, int, int]],
+                   by_area: bool, deadline: float) -> tuple[int, Rectangle, int] | None:
+    best = best_score = None
+    for sheet, regions in enumerate(sheets, start=1):
+        for region in regions:
+            _check_deadline(deadline)
+            width = region.right - region.left
+            height = region.top - region.bottom
+            for w, h, angle in orientations:
+                if w > width or h > height:
+                    continue
+                short, long = sorted((width - w, height - h))
+                fit = (width * height - w * h, short) if by_area else (short, long)
+                score = (*fit, sheet, region.bottom, region.left, angle)
+                if best_score is None or score < best_score:
+                    best_score = score
+                    best = (sheet, Rectangle(region.left, region.bottom,
+                                             region.left + w, region.bottom + h), angle)
+    return best
+
+
+def _free_after_placement(regions: list[Rectangle], used: Rectangle,
+                          deadline: float) -> list[Rectangle]:
+    distinct = {}
+    for region in regions:
+        _check_deadline(deadline)
+        for remaining in region.subtract(used):
+            distinct[remaining] = None
+    maximal = []
+    for region in distinct:
+        _check_deadline(deadline)
+        if not any(other != region and other.contains(region) for other in distinct):
+            maximal.append(region)
+    return maximal
+
+
+def _pack(parts: list[Part], stock: Stock, by_area: bool, deadline: float) -> tuple[Layout, bool]:
+    def order(part: Part) -> tuple[int, str, int]:
+        # Best area fit uses longest side first, short-side fit uses largest area first.
+        size = max(part.width, part.height) if by_area else part.width * part.height
+        return -size, part.part_id, part.copy_number
+
+    ordered = sorted(parts, key=order)
+    # Inflate parts and the usable bin by the same gap on the right and top.
+    # This enforces inter-part spacing while allowing an exact edge-margin fit.
+    empty = Rectangle(stock.margin, stock.margin, stock.width - stock.margin + stock.gap,
+                      stock.height - stock.margin + stock.gap)
+    sheets: list[list[Rectangle]] = []
+    layout = Layout([], [])
+    for index, part in enumerate(ordered):
+        try:
+            _check_deadline(deadline)
+            orientations = []
+            for angle in part.angles:
+                w, h = (part.width, part.height) if angle == 0 else (part.height, part.width)
+                if w <= stock.width - 2 * stock.margin and h <= stock.height - 2 * stock.margin:
+                    orientations.append((w + stock.gap, h + stock.gap, angle))
+            if not orientations:
+                layout.unplaced.append((part, "too large for stock in every permitted orientation"))
+                continue
+            position = _best_position(sheets, orientations, by_area, deadline)
+            if position is None and len(sheets) < stock.available_sheets:
+                fresh_position = _best_position([[empty]], orientations, by_area, deadline)
+                assert fresh_position is not None  # Orientations were checked against empty stock.
+                _, used, angle = fresh_position
+                sheets.append([empty])
+                position = (len(sheets), used, angle)
+            if position is None:
+                layout.unplaced.append((part, "MaxRects found no space on available sheets"))
+                continue
+            sheet, used, angle = position
+            sheets[sheet - 1] = _free_after_placement(sheets[sheet - 1], used, deadline)
+            layout.placements.append(Placement(part, sheet, used.left, used.bottom,
+                                               used.right - used.left - stock.gap,
+                                               used.top - used.bottom - stock.gap, angle))
+        except SearchTimeout:
+            layout.unplaced.extend((pending, "MaxRects search time limit reached")
+                                   for pending in ordered[index:])
+            return layout, True
+    return layout, False
+
+
+def compare_layouts(parts: list[Part], stock: Stock, time_limit: float = 2.0) -> Comparison:
+    """Budget the MaxRects search and retain a checked baseline as fallback."""
+    if not isfinite(time_limit) or time_limit < 0:
+        raise ValueError("time limit must be a finite nonnegative number")
+
+    layout = pack_rows(parts, stock)
+    baseline = Candidate("Row-by-row", layout, validate(parts, stock, layout.placements))
+    attempts = []
+    deadline = monotonic() + time_limit
+    timed_out = False
+    for name, by_area in (("MaxRects short-side fit", False), ("MaxRects area fit", True)):
+        if monotonic() >= deadline:
+            timed_out = True
+            break
+        layout, timed_out = _pack(parts, stock, by_area, deadline)
+        attempts.append(Candidate(name, layout, validate(parts, stock, layout.placements)))
+        if timed_out:
+            break
+
+    valid = [candidate for candidate in [baseline, *attempts] if not candidate.validation.errors]
+    if not valid:
+        raise ValueError("No layout passed validation")
+    best = max(valid, key=lambda candidate: (len(candidate.layout.placements),
+                                            -candidate.sheets_used))
+    return Comparison(baseline, best, tuple(attempts), timed_out)
