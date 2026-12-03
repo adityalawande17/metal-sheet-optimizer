@@ -22,7 +22,8 @@ class OptimizerTests(unittest.TestCase):
         for candidate in result.attempts:
             self.assertTrue(candidate.validation.complete)
             self.assertEqual(candidate.sheets_used, 1)
-        self.assertEqual(compare_layouts(self.parts, self.stock).best, result.best)
+        repeated = compare_layouts(self.parts, self.stock).best
+        self.assertEqual((repeated.name, repeated.layout), (result.best.name, result.best.layout))
 
     def test_completes_with_only_one_sheet_available(self):
         result = compare_layouts(self.parts, replace(self.stock, available_sheets=1))

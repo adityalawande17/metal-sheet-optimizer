@@ -38,6 +38,7 @@ class Candidate:
     name: str
     layout: Layout
     validation: Validation
+    elapsed_seconds: float = 0.0
 
     @property
     def sheets_used(self) -> int:
@@ -148,8 +149,10 @@ def compare_layouts(parts: list[Part], stock: Stock, time_limit: float = 2.0) ->
     if not isfinite(time_limit) or time_limit < 0:
         raise ValueError("time limit must be a finite nonnegative number")
 
+    started = monotonic()
     layout = pack_rows(parts, stock)
-    baseline = Candidate("Row-by-row", layout, validate(parts, stock, layout.placements))
+    checked = validate(parts, stock, layout.placements)
+    baseline = Candidate("Row-by-row", layout, checked, monotonic() - started)
     attempts = []
     deadline = monotonic() + time_limit
     timed_out = False
@@ -157,8 +160,10 @@ def compare_layouts(parts: list[Part], stock: Stock, time_limit: float = 2.0) ->
         if monotonic() >= deadline:
             timed_out = True
             break
+        started = monotonic()
         layout, timed_out = _pack(parts, stock, by_area, deadline)
-        attempts.append(Candidate(name, layout, validate(parts, stock, layout.placements)))
+        checked = validate(parts, stock, layout.placements)
+        attempts.append(Candidate(name, layout, checked, monotonic() - started))
         if timed_out:
             break
 
