@@ -1,32 +1,16 @@
 """Plan rectangular blanks with a row-by-row baseline or MaxRects."""
 
 import argparse
-import csv
 from dataclasses import replace
 from pathlib import Path
 import sys
-from typing import TextIO
 
 from src.jobs import load_parts, load_stock
 from src.metrics import utilization_percent
 from src.optimizer import compare_layouts
-from src.packing import Placement, pack_rows
-from src.placement_csv import FIELDS, read_placements
+from src.packing import pack_rows
+from src.placement_csv import read_placements, write_placements
 from src.validation import validate
-
-
-def millimetres(ticks: int) -> str:
-    whole, tenth = divmod(ticks, 10)
-    return f"{whole}.{tenth}"
-
-
-def write_placements(stream: TextIO, placements: list[Placement]) -> None:
-    writer = csv.writer(stream, lineterminator="\n")
-    writer.writerow(FIELDS)
-    for p in placements:
-        writer.writerow((p.part.part_id, p.part.copy_number, p.part.copy_id, p.sheet,
-                         millimetres(p.x), millimetres(p.y), millimetres(p.width),
-                         millimetres(p.height), p.angle))
 
 
 def main() -> int:

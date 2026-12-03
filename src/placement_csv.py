@@ -2,6 +2,7 @@
 
 import csv
 from pathlib import Path
+from typing import TextIO
 
 from .jobs import Part, grid_length
 from .packing import Placement
@@ -9,6 +10,20 @@ from .packing import Placement
 
 FIELDS = ("part_id", "copy_number", "copy_id", "sheet", "x_mm", "y_mm",
           "width_mm", "height_mm", "angle_deg")
+
+
+def millimetres(ticks: int) -> str:
+    whole, tenth = divmod(ticks, 10)
+    return f"{whole}.{tenth}"
+
+
+def write_placements(stream: TextIO, placements: list[Placement]) -> None:
+    writer = csv.writer(stream, lineterminator="\n")
+    writer.writerow(FIELDS)
+    for p in placements:
+        writer.writerow((p.part.part_id, p.part.copy_number, p.part.copy_id, p.sheet,
+                         millimetres(p.x), millimetres(p.y), millimetres(p.width),
+                         millimetres(p.height), p.angle))
 
 
 def read_placements(path: Path, parts: list[Part]) -> list[Placement]:

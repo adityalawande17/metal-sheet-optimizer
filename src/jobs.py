@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+from typing import TextIO
 
 
 @dataclass(frozen=True)
@@ -46,41 +47,45 @@ def grid_length(value: object, field: str, *, allow_zero: bool = False) -> int:
 
 
 def load_parts(path: Path) -> list[Part]:
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        return parse_parts(source, str(path))
+
+
+def parse_parts(source: TextIO, name: str) -> list[Part]:
     fields = {"part_id", "width_mm", "height_mm", "quantity", "allowed_rotations_deg"}
     parts = []
     seen = set()
-    with path.open(encoding="utf-8-sig", newline="") as source:
-        reader = csv.DictReader(source, strict=True)
-        try:
-            header = reader.fieldnames or []
-            if set(header) != fields or len(header) != len(fields):
-                raise ValueError(f"{path}, row 1: expected columns {', '.join(sorted(fields))}")
-            for row in reader:
-                where = f"{path}, row {reader.line_num}"
-                if None in row:
-                    raise ValueError(f"{where}: extra CSV field")
-                for key, value in row.items():
-                    if value is None or not value.strip():
-                        raise ValueError(f"{where}, {key}: required")
-                part_id = row["part_id"].strip()
-                if part_id in seen:
-                    raise ValueError(f"{where}, part_id: duplicate {part_id!r}")
-                seen.add(part_id)
-                width = grid_length(row["width_mm"], f"{where}, width_mm")
-                height = grid_length(row["height_mm"], f"{where}, height_mm")
-                quantity = row["quantity"].strip()
-                if not re.fullmatch(r"[0-9]+", quantity) or int(quantity) < 1:
-                    raise ValueError(f"{where}, quantity: enter a positive integer")
-                rotation = row["allowed_rotations_deg"].strip()
-                if rotation not in ("0", "0|90"):
-                    raise ValueError(f"{where}, allowed_rotations_deg: use 0 or 0|90")
-                angles = (0,) if rotation == "0" else (0, 90)
-                for number in range(1, int(quantity) + 1):
-                    parts.append(Part(part_id, number, width, height, angles))
-        except csv.Error as error:
-            raise ValueError(f"{path}, CSV near row {reader.line_num}: {error}") from error
+    reader = csv.DictReader(source, strict=True)
+    try:
+        header = reader.fieldnames or []
+        if set(header) != fields or len(header) != len(fields):
+            raise ValueError(f"{name}, row 1: expected columns {', '.join(sorted(fields))}")
+        for row in reader:
+            where = f"{name}, row {reader.line_num}"
+            if None in row:
+                raise ValueError(f"{where}: extra CSV field")
+            for key, value in row.items():
+                if value is None or not value.strip():
+                    raise ValueError(f"{where}, {key}: required")
+            part_id = row["part_id"].strip()
+            if part_id in seen:
+                raise ValueError(f"{where}, part_id: duplicate {part_id!r}")
+            seen.add(part_id)
+            width = grid_length(row["width_mm"], f"{where}, width_mm")
+            height = grid_length(row["height_mm"], f"{where}, height_mm")
+            quantity = row["quantity"].strip()
+            if not re.fullmatch(r"[0-9]+", quantity) or int(quantity) < 1:
+                raise ValueError(f"{where}, quantity: enter a positive integer")
+            rotation = row["allowed_rotations_deg"].strip()
+            if rotation not in ("0", "0|90"):
+                raise ValueError(f"{where}, allowed_rotations_deg: use 0 or 0|90")
+            angles = (0,) if rotation == "0" else (0, 90)
+            for number in range(1, int(quantity) + 1):
+                parts.append(Part(part_id, number, width, height, angles))
+    except csv.Error as error:
+        raise ValueError(f"{name}, CSV near row {reader.line_num}: {error}") from error
     if not parts:
-        raise ValueError(f"{path}: at least one part row is required")
+        raise ValueError(f"{name}: at least one part row is required")
     return parts
 
 
