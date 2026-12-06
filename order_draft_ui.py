@@ -20,7 +20,7 @@ def render_draft(profile: Stock) -> tuple[int, list[Part], Stock] | None:
     st.caption("Drafting sends this description to OpenAI. Use sample or approved order text.")
     configured = bool(os.environ.get("OPENAI_API_KEY"))
     if not configured:
-        st.info("Set OPENAI_API_KEY before starting Streamlit to enable drafting. CSV entry is available.")
+        st.info("Add OPENAI_API_KEY to the project’s .env file and restart Streamlit to enable drafting.")
     if st.button("Draft order", disabled=not configured):
         st.session_state.pop("order-draft", None)
         st.session_state.pop("approved-draft", None)

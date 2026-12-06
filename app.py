@@ -6,6 +6,7 @@ from pathlib import Path
 from time import perf_counter
 
 import streamlit as st
+from dotenv import load_dotenv
 from streamlit.typing import UploadedFile
 
 from order_draft_ui import render_draft
@@ -77,6 +78,7 @@ def render_candidate(title: str, candidate: Candidate, parts: list[Part], stock:
 
 
 def main() -> None:
+    load_dotenv(EXAMPLES.parent / ".env", override=False)
     st.set_page_config(page_title="Metal Sheet Optimizer", layout="wide")
     st.title("Metal Sheet Optimizer")
     st.caption("Compare layouts for the same order, stock, and cutting clearances.")
