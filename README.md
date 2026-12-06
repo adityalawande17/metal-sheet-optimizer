@@ -108,7 +108,7 @@ Save the captures under `docs/screenshots/` with the filenames below, then uncom
 
 | Screenshot | What to capture |
 |---|---|
-| **`01-layout-comparison.png`** | Default sample with **two sheets available** and **Sheet 1** selected. Include both drawings, the **Sheets saved** banner, and the 46.08% and 92.16% utilization cards. Use this as the main image. |
+| **`01-layout-comparison.png`** | <img width="1523" height="698" alt="Screenshot 2026-12-07 010158" src="https://github.com/user-attachments/assets/8a07c36a-6807-4221-8eef-5a736998fedd" /> |
 | **`02-one-sheet-limit.png`** | Set **Available sheets** to **1** and rerun. Keep the baseline’s **B2** unplaced message and the optimized layout’s **4/4** count visible. |
 | **`03-llm-order-review.png`** | Paste the sample description and click **Draft order**. Capture the editable part rows, stock fields, and **Confirm reviewed order** button before confirming. |
 | **`04-stock-costs.png`** | Under **Planning tools**, compare current and alternative stock sizes. Include the size, sheets used, unused area, cost table, and lowest-cost result. |
