@@ -68,10 +68,10 @@ def _check_deadline(deadline: float) -> None:
         raise SearchTimeout
 
 
-def _best_position(sheets: list[list[Rectangle]], orientations: list[tuple[int, int, int]],
+def _best_position(sheets: dict[int, list[Rectangle]], orientations: list[tuple[int, int, int]],
                    by_area: bool, deadline: float) -> tuple[int, Rectangle, int] | None:
     best = best_score = None
-    for sheet, regions in enumerate(sheets, start=1):
+    for sheet, regions in sheets.items():
         for region in regions:
             _check_deadline(deadline)
             width = region.right - region.left
@@ -104,19 +104,25 @@ def _free_after_placement(regions: list[Rectangle], used: Rectangle,
     return maximal
 
 
-def _pack(parts: list[Part], stock: Stock, by_area: bool, deadline: float) -> tuple[Layout, bool]:
+def _pack(parts: list[Part], stock: Stock, by_area: bool, deadline: float,
+          locked: Placement | None = None) -> tuple[Layout, bool]:
     def order(part: Part) -> tuple[int, str, int]:
         # Best area fit uses longest side first, short-side fit uses largest area first.
         size = max(part.width, part.height) if by_area else part.width * part.height
         return -size, part.part_id, part.copy_number
 
-    ordered = sorted(parts, key=order)
+    ordered = sorted((part for part in parts if locked is None or part != locked.part), key=order)
     # Inflate parts and the usable bin by the same gap on the right and top.
     # This enforces inter-part spacing while allowing an exact edge-margin fit.
     empty = Rectangle(stock.margin, stock.margin, stock.width - stock.margin + stock.gap,
                       stock.height - stock.margin + stock.gap)
-    sheets: list[list[Rectangle]] = []
+    sheets: dict[int, list[Rectangle]] = {}
     layout = Layout([], [])
+    if locked is not None:
+        reserved = Rectangle(locked.x, locked.y, locked.x + locked.width + stock.gap,
+                             locked.y + locked.height + stock.gap)
+        sheets[locked.sheet] = empty.subtract(reserved)
+        layout.placements.append(locked)
     for index, part in enumerate(ordered):
         try:
             _check_deadline(deadline)
@@ -130,16 +136,16 @@ def _pack(parts: list[Part], stock: Stock, by_area: bool, deadline: float) -> tu
                 continue
             position = _best_position(sheets, orientations, by_area, deadline)
             if position is None and len(sheets) < stock.available_sheets:
-                fresh_position = _best_position([[empty]], orientations, by_area, deadline)
-                assert fresh_position is not None  # Orientations were checked against empty stock.
-                _, used, angle = fresh_position
-                sheets.append([empty])
-                position = (len(sheets), used, angle)
+                new_sheet = next(number for number in range(1, len(sheets) + 2)
+                                 if number not in sheets)
+                position = _best_position({new_sheet: [empty]}, orientations, by_area, deadline)
+                assert position is not None  # Orientations fit empty stock.
+                sheets[new_sheet] = [empty]
             if position is None:
                 layout.unplaced.append((part, "MaxRects found no space on available sheets"))
                 continue
             sheet, used, angle = position
-            sheets[sheet - 1] = _free_after_placement(sheets[sheet - 1], used, deadline)
+            sheets[sheet] = _free_after_placement(sheets[sheet], used, deadline)
             layout.placements.append(Placement(part, sheet, used.left, used.bottom,
                                                used.right - used.left - stock.gap,
                                                used.top - used.bottom - stock.gap, angle))
@@ -196,3 +202,28 @@ def compare_layouts(parts: list[Part], stock: Stock, time_limit: float = 2.0) ->
     best = max(valid, key=lambda candidate: (len(candidate.layout.placements),
                                             -candidate.sheets_used))
     return Comparison(baseline, best, tuple(attempts), timed_out)
+
+
+def pack_around_lock(parts: list[Part], stock: Stock, part: Part, sheet: int,
+                     x: int, y: int, angle: int) -> Candidate:
+    if part not in parts:
+        raise ValueError("Select a copy from the current order.")
+    w, h = (part.height, part.width) if angle == 90 else (part.width, part.height)
+    locked = Placement(part, sheet, x, y, w, h, angle)
+    initial = validate(parts, stock, [locked])
+    if initial.errors:
+        raise ValueError("\n".join(initial.errors))
+    started = monotonic()
+    candidates = []
+    deadline = started + 2.0
+    for strategy in STRATEGIES[1:]:
+        begin = monotonic()
+        layout, expired = _pack(parts, stock, strategy == AREA_FIT, deadline, locked)
+        checked = validate(parts, stock, layout.placements)
+        if not checked.errors:
+            candidates.append(Candidate(strategy, layout, checked, monotonic() - begin))
+        if expired:
+            break
+    if not candidates:
+        raise ValueError("No locked layout passed validation.")
+    return max(candidates, key=lambda result: (len(result.layout.placements), -result.sheets_used))
