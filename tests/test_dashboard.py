@@ -27,7 +27,7 @@ class DashboardTests(unittest.TestCase):
     def test_one_sheet_reports_missing_baseline_copy(self):
         count = next(field for field in self.app.number_input if field.label == "Available sheets")
         count.set_value(1)
-        self.app.button[0].click().run()
+        self.run_comparison()
         self.assertFalse(self.app.exception)
         self.assertEqual(self.app.metric[1].value, "3 / 4")
         self.assertEqual(self.app.metric[4].value, "4 / 4")
@@ -36,7 +36,7 @@ class DashboardTests(unittest.TestCase):
     def test_bad_stock_clears_stale_results(self):
         margin = next(field for field in self.app.number_input if field.label == "Edge margin (mm)")
         margin.set_value(500.0)
-        self.app.button[0].click().run()
+        self.run_comparison()
         self.assertFalse(self.app.exception)
         self.assertIn("no usable area", self.app.error[0].value)
         self.assertFalse(self.app.metric)
@@ -46,7 +46,11 @@ class DashboardTests(unittest.TestCase):
         self.app.file_uploader[0].set_value((file.name, file.read_bytes(), "text/csv")).run()
         self.assertFalse(self.app.exception)
         self.assertFalse(self.app.metric)
-        self.app.form_submit_button[0].click().run()
+        self.run_comparison()
         self.assertFalse(self.app.exception)
         self.assertIn("Both layouts complete the order in 2 sheets", self.app.info[0].value)
         self.assertEqual(len(self.app.download_button), 4)
+
+    def run_comparison(self):
+        next(button for button in self.app.form_submit_button
+             if button.label == "Run comparison").click().run()

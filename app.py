@@ -8,11 +8,14 @@ from time import perf_counter
 import streamlit as st
 from streamlit.typing import UploadedFile
 
+from order_draft_ui import render_draft
+from planning_ui import render_planning_tools
 from src.drawing import sheet_svg
 from src.jobs import Part, Stock, grid_length, load_parts, load_stock, parse_parts
 from src.metrics import utilization_percent
 from src.optimizer import Candidate, compare_layouts
 from src.placement_csv import millimetres, write_placements
+from src.planning import explain_unplaced
 
 
 EXAMPLES = Path(__file__).resolve().parent / "examples"
@@ -52,7 +55,8 @@ def render_candidate(title: str, candidate: Candidate, parts: list[Part], stock:
         reasons = dict(layout.unplaced)
         with st.expander(f"Unplaced copies ({len(checked.missing)})", expanded=True):
             for part in checked.missing:
-                st.text(f"{part.copy_id} · {reasons.get(part, 'Missing from layout')}")
+                reason = explain_unplaced(part, stock, reasons.get(part, ""))
+                st.text(f"{part.copy_id} · {reason}")
 
     stream = StringIO()
     write_placements(stream, layout.placements)
@@ -80,16 +84,31 @@ def main() -> None:
 
     with st.sidebar:
         st.header("Order")
-        upload = st.file_uploader("Parts CSV", type=["csv"])
-        try:
-            name, parts = read_order(upload)
-        except (ValueError, OSError) as error:
-            st.error(str(error))
-            return
-        if upload is None:
-            st.caption("Using the four-blank sample.")
+        entry = st.radio("Order entry", ["CSV or sample", "Describe your order"])
 
-        with st.form("stock"):
+    drafted = entry == "Describe your order"
+    if drafted:
+        approved = render_draft(defaults)
+        if approved is None:
+            return
+        revision, parts, defaults = approved
+        source = ("draft", revision)
+        name = "Reviewed order"
+    else:
+        with st.sidebar:
+            upload = st.file_uploader("Parts CSV", type=["csv"])
+            try:
+                name, parts = read_order(upload)
+            except (ValueError, OSError) as error:
+                st.error(str(error))
+                return
+            if upload is None:
+                st.caption("Using the four-blank sample.")
+        source = upload.file_id if upload is not None else None
+
+    form_key = f"stock-draft-{source[1]}" if drafted else "stock"
+    with st.sidebar:
+        with st.form(form_key):
             st.subheader("Stock and spacing")
             width = st.number_input("Sheet width (mm)", min_value=0.1,
                                     value=defaults.width / 10, step=0.1, format="%.1f")
@@ -100,9 +119,10 @@ def main() -> None:
                                      value=defaults.margin / 10, step=0.1, format="%.1f")
             gap = st.number_input("Part gap (mm)", min_value=0.0,
                                   value=defaults.gap / 10, step=0.1, format="%.1f")
+            grade = st.text_input("Material grade", defaults.grade)
+            thickness = st.text_input("Thickness (mm)", millimetres(defaults.thickness))
             submitted = st.form_submit_button("Run comparison", type="primary", width="stretch")
 
-    source = upload.file_id if upload is not None else None
     with st.expander(f"Parts preview · {len(parts)} copies"):
         preview = {}
         for part in parts:
@@ -113,10 +133,14 @@ def main() -> None:
             preview[part.part_id]["Quantity"] += 1
         st.dataframe(list(preview.values()), hide_index=True)
 
-    if submitted or "result" not in st.session_state:
+    if submitted or (not drafted and "result" not in st.session_state):
         st.session_state.pop("result", None)
         try:
-            stock = replace(defaults, width=grid_length(width, "Sheet width"),
+            if not grade.strip():
+                raise ValueError("Enter the material grade.")
+            stock = replace(defaults, grade=grade.strip(),
+                            thickness=grid_length(thickness, "Thickness"),
+                            width=grid_length(width, "Sheet width"),
                             height=grid_length(height, "Sheet height"), available_sheets=count,
                             margin=grid_length(margin, "Edge margin", allow_zero=True),
                             gap=grid_length(gap, "Part gap", allow_zero=True))
@@ -129,10 +153,11 @@ def main() -> None:
             st.error(str(error))
             return
 
-    saved_source, stock, comparison, elapsed = st.session_state.result
-    if saved_source != source:
+    result = st.session_state.get("result")
+    if result is None or result[0] != source:
         st.info("Run the comparison to see layouts for this order.")
         return
+    _, stock, comparison, elapsed = result
 
     st.caption(f"{name} · {millimetres(stock.width)} × {millimetres(stock.height)} mm · "
                f"{stock.available_sheets} available · Comparison took {elapsed * 1000:.1f} ms")
@@ -157,6 +182,7 @@ def main() -> None:
         render_candidate("Baseline", baseline, parts, stock, sheet, "baseline")
     with right:
         render_candidate("Optimized result", best, parts, stock, sheet, "optimized")
+    render_planning_tools(parts, stock, comparison)
 
 
 if __name__ == "__main__":
