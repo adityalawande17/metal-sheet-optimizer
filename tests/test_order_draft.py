@@ -28,11 +28,12 @@ class OrderDraftTests(unittest.TestCase):
             {"type": "reasoning"},
             {"type": "message", "content": [{"type": "output_text", "text": json.dumps(DRAFT)}]},
         ]}
-        with patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"}), patch(
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "test-key", "OPENAI_ORDER_MODEL": ""}), patch(
             "src.order_draft.urlopen", return_value=BytesIO(json.dumps(response).encode())
         ) as send:
             draft = request_draft(DEMO_ORDER)
         body = json.loads(send.call_args.args[0].data)
+        self.assertEqual(body["model"], "gpt-6-luna")
         self.assertTrue(body["text"]["format"]["strict"])
         self.assertFalse(body["store"])
         stock = load_stock(Path(__file__).resolve().parents[1] / "examples" / "stock.json")

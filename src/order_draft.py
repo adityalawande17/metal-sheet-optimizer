@@ -60,7 +60,7 @@ def request_draft(description: str) -> dict:
     if not key:
         raise ValueError("Set OPENAI_API_KEY for plain-language drafting, or use CSV entry.")
     payload = {
-        "model": os.environ.get("OPENAI_ORDER_MODEL", "gpt-5.4-mini"),
+        "model": os.environ.get("OPENAI_ORDER_MODEL") or "gpt-6-luna",
         "instructions": INSTRUCTIONS, "input": description, "store": False,
         "max_output_tokens": 6000,
         "text": {"format": {"type": "json_schema", "name": "sheet_order", "strict": True,
